@@ -1,0 +1,36 @@
+INCIDENT REPORT - INC-2024-002
+Title: Node.js API Gateway Memory Leak - OOM Kill
+Date: 2024-02-08 14:22 UTC
+Severity: High
+Duration: 2 hours 15 minutes
+Resolved by: Ana R.
+
+SYMPTOMS:
+- api-gateway pods restarting every ~20 minutes (OOM Kill)
+- p99 latency increased from 120ms to 4200ms before each restart
+- Memory usage growing linearly from 512MB to 1.8GB over 20 minutes
+
+ERROR LOGS:
+[14:20] api-gateway: Memory usage: 1.6GB / 2GB limit
+[14:21] api-gateway: Memory usage: 1.8GB / 2GB limit - CRITICAL
+[14:22] Kubernetes: OOMKilled container api-gateway in pod api-gateway-7d9f8b-xkp2m
+[14:22] api-gateway: FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory
+
+HEAP SNAPSHOT ANALYSIS:
+- EventEmitter listeners accumulating (6000+ listeners after 20 min)
+- Socket objects not being destroyed after connection close
+- Pattern: new EventEmitter listener added on each request, never removed
+
+ROOT CAUSE:
+A middleware function was adding event listeners to the global process object on every incoming request without ever removing them (missing removeListener call). Classic Node.js EventEmitter memory leak.
+
+RESOLUTION:
+1. Increased pod memory limit to 3GB as temporary mitigation
+2. Identified the offending middleware using node --inspect + Chrome DevTools heap snapshot
+3. Fixed by adding cleanup in the middleware's response.on('finish') callback
+4. Deployed fix at 16:37 UTC
+
+POSTMORTEM ACTIONS:
+- Add heap monitoring: alert when heap > 70% of limit
+- Add EventEmitter listener count check to health endpoint
+- Consider using clinic.js for memory profiling in staging before deploys

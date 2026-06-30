@@ -1,0 +1,36 @@
+INCIDENT REPORT - INC-2024-003
+Title: Redis Cache Unavailable - Cascading DB Overload
+Date: 2024-03-22 09:15 UTC
+Severity: Critical
+Duration: 1 hour 30 minutes
+Resolved by: Team (Mario S., Sofia L.)
+
+SYMPTOMS:
+- All services reporting Redis connection errors
+- Database CPU spiked to 100% (from normal 15%)
+- Response times degraded 10x across all endpoints
+- Redis sentinel failover did not trigger automatically
+
+ERROR LOGS:
+[09:15] user-service: Redis connection refused ECONNREFUSED 10.0.1.45:6379
+[09:15] product-service: Redis connection refused ECONNREFUSED 10.0.1.45:6379
+[09:15] order-service: Redis connection refused ECONNREFUSED 10.0.1.45:6379
+[09:16] postgres-primary: CPU 100% - connection queue: 850 pending
+[09:16] order-service: Error: Query timeout after 30000ms
+
+ROOT CAUSE:
+Redis primary ran out of memory (maxmemory reached) and was configured with maxmemory-policy=noeviction, causing it to reject all write commands. This broke the cache layer entirely, causing all read-through cache misses to hit the database simultaneously (cache stampede).
+
+Redis sentinel was not triggered because the node was UP but rejecting commands — not a network failure.
+
+RESOLUTION:
+1. Increased Redis maxmemory from 2GB to 4GB (09:38 UTC)
+2. Flushed expired keys manually: redis-cli --scan --pattern "sess:*" | xargs redis-cli del
+3. Changed maxmemory-policy to allkeys-lru to prevent future hard failures
+4. Added circuit breaker in services: fallback to DB when Redis returns errors
+
+POSTMORTEM ACTIONS:
+- Change Redis maxmemory-policy to allkeys-lru in all environments
+- Add Redis memory alert at 75% threshold
+- Implement circuit breaker pattern for cache layer
+- Review Redis sentinel config to handle non-network failures

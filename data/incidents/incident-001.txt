@@ -1,0 +1,33 @@
+INCIDENT REPORT - INC-2024-001
+Title: Payment Service Database Connection Pool Exhausted
+Date: 2024-01-15 03:42 UTC
+Severity: Critical
+Duration: 47 minutes
+Resolved by: Carlos M.
+
+SYMPTOMS:
+- POST /api/payments returning 503 errors
+- Error rate spiked to 98% at 03:42 UTC
+- Customer complaints about failed checkouts
+
+ERROR LOGS:
+[03:40] payment-service: DB connections: 98/100
+[03:41] payment-service: DB connections: 100/100 - WARNING
+[03:42] payment-service: FATAL Cannot acquire connection - pool exhausted
+[03:42] payment-service: Error: TimeoutError: ResourceRequest timed out
+    at ConnectionPool.acquire (/app/db/pool.js:142)
+    at PaymentService.processTransaction (/app/services/payment.js:89)
+
+ROOT CAUSE:
+A deployment at 03:15 UTC introduced a bug where database connections were not released after transactions due to a missing `finally` block. Connections accumulated until the pool was exhausted.
+
+RESOLUTION:
+1. Rolled back the deployment to previous version (03:52 UTC)
+2. Restarted payment-service pods to flush zombie connections
+3. Fixed the missing finally block in processTransaction()
+4. Added connection pool monitoring alert at 80% threshold
+
+POSTMORTEM ACTIONS:
+- Add DB connection leak detection in CI pipeline
+- Set up PagerDuty alert when pool > 80%
+- Code review checklist item: always release DB connections in finally blocks
